@@ -1,0 +1,6 @@
+{
+  "name": "Sahil Yakası: Plaj İşletmecisi",
+  "description": "2D piksel sanat plaj ve sahil işletme simülasyonu. Şezlong kirala, tezgâh kur, stok yönet, fiyatları ayarla ve sahil sezonunu kârla tamamla.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

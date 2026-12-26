@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    background-color: #0e2230;
+    color: #f8f4ec;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-display {
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+}
+
+.font-mono-num {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pixel-canvas {
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.coastal-panel {
+  background: rgba(15, 34, 48, 0.9);
+  border: 1px solid rgba(248, 240, 224, 0.16);
+  backdrop-filter: blur(10px);
+}
+
+.coastal-panel-light {
+  background: #f5efe2;
+  color: #162a38;
+  border: 1px solid rgba(22, 42, 56, 0.18);
+}
+
+.coastal-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.coastal-scrollbar::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.coastal-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(244, 185, 96, 0.45);
+  border-radius: 3px;
+}
+
+@keyframes welcomePopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translateY(12px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.02) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes sparkleTwinkle {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+.animate-welcome-pop {
+  animation: welcomePopIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-sparkle {
+  animation: sparkleTwinkle 1.6s ease-in-out infinite;
+}
+
