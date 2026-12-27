@@ -85,6 +85,7 @@ export class BeachGameEngine {
   private phase: GamePhase = 'menu';
   private area: AreaId = 'beach';
   private difficulty: DifficultyId = 'busy';
+  private titleDifficulty: DifficultyId = 'busy';
   private profile: CharacterProfile = { ...DEFAULT_PROFILE };
   private settings: GameSettings;
 
@@ -239,7 +240,7 @@ export class BeachGameEngine {
         wantSunbed: false,
         sunbedId: -1,
         stallId: -1,
-        variant: i % 6,
+        variant: i % 12,
         hasBought: false,
         hasSwum: false,
         mood: 80,
@@ -278,6 +279,29 @@ export class BeachGameEngine {
     this.ctx.imageSmoothingEnabled = !settings.pixelSharpness;
   }
 
+  public playUiClick() {
+    this.audio.unlock();
+    this.audio.playUiClick();
+  }
+
+  public playMenuOpen() {
+    this.audio.unlock();
+    this.audio.playMenuOpen();
+  }
+
+  public playMenuClose() {
+    this.audio.unlock();
+    this.audio.playMenuClose();
+  }
+
+  public playMuteFeedback(isNowMuted: boolean) {
+    this.audio.playMuteFeedback(isNowMuted);
+  }
+
+  public setTitleDifficulty(diff: DifficultyId) {
+    this.titleDifficulty = diff;
+  }
+
   public startNewGame(playerName: string, diff: DifficultyId = 'busy') {
     this.audio.unlock();
     this.audio.playBuild();
@@ -289,7 +313,8 @@ export class BeachGameEngine {
     };
     this.resetWorld(diff, profile);
     this.phase = 'playing';
-    this.showNotification(`Hoş geldin ${profile.name}! Kapılardan Depo ve İşletme Odası'na geçebilirsin.`);
+    this.notification = null;
+    this.notificationTimer = 0;
     this.saveCurrentWorld();
     this.emitSnapshot();
   }
@@ -339,7 +364,8 @@ export class BeachGameEngine {
       });
     }
     this.phase = 'playing';
-    this.showNotification(`${profile.name}, ${this.day}. günden devam ediyorsun!`);
+    this.notification = null;
+    this.notificationTimer = 0;
     this.emitSnapshot();
   }
 
@@ -373,7 +399,7 @@ export class BeachGameEngine {
 
   public startNextDay() {
     this.audio.unlock();
-    this.audio.playPickup();
+    this.audio.playLevelUp();
     this.day += 1;
     this.prepareDay();
     this.phase = 'playing';
@@ -692,7 +718,7 @@ export class BeachGameEngine {
       this.cash -= cost;
       s.level += 1;
       s.maxStock += 6;
-      this.audio.playBuild();
+      this.audio.playLevelUp();
       this.vfx.spawnPopup(s.x, s.y - 26, `Sv.${s.level}!`, '#ffe082');
       this.showNotification(`${s.name} Seviye ${s.level} oldu!`);
     }
@@ -955,8 +981,9 @@ export class BeachGameEngine {
     }
 
     if (this.phase === 'menu') {
-      this.vfx.update(dt, false, this.viewW, this.viewH);
-      this.audio.updateAmbient(dt, true, false, false);
+      const stormyPreview = this.titleDifficulty === 'stormy';
+      this.vfx.update(dt, stormyPreview, this.viewW, this.viewH);
+      this.audio.updateAmbient(dt, true, stormyPreview, false);
       return;
     }
 
@@ -1242,7 +1269,7 @@ export class BeachGameEngine {
     slot.speed = 42 + Math.random() * 18;
     slot.dir = 'down';
     slot.animTime = 0;
-    slot.variant = Math.floor(Math.random() * 6);
+    slot.variant = Math.floor(Math.random() * 12);
     slot.hasBought = false;
     slot.hasSwum = false;
     slot.sunbedId = -1;
@@ -1349,8 +1376,19 @@ export class BeachGameEngine {
           this.assignNextGoal(c);
           continue;
         }
-        c.x += (s.x - c.x) * Math.min(1, dt * 6);
-        c.y += (s.y + 28 + qIdx * 16 - c.y) * Math.min(1, dt * 6);
+        const qTargetX = s.x;
+        const qTargetY = s.y + 28 + qIdx * 16;
+        const qdx = qTargetX - c.x;
+        const qdy = qTargetY - c.y;
+        c.x += qdx * Math.min(1, dt * 6);
+        c.y += qdy * Math.min(1, dt * 6);
+        c.animTime += dt;
+        // Face stall counter cleanly once settled in queue
+        if (Math.hypot(qdx, qdy) > 3) {
+          c.dir = Math.abs(qdx) > Math.abs(qdy) ? (qdx < 0 ? 'left' : 'right') : qdy < 0 ? 'up' : 'down';
+        } else {
+          c.dir = 'up';
+        }
         c.patience -= dt * (s.stock <= 0 ? 2.4 : 0.9);
         if (c.patience <= 0) {
           s.queueIds.splice(qIdx, 1);
@@ -1368,6 +1406,7 @@ export class BeachGameEngine {
       if (dist > 6) {
         c.x += (dx / dist) * c.speed * dt;
         c.y += (dy / dist) * c.speed * dt;
+        c.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
         c.animTime += dt;
       } else {
         if (c.state === 'toSunbed') {
@@ -1547,7 +1586,7 @@ export class BeachGameEngine {
 
     // Original animated pixel sunset, drifting clouds, waves & beach silhouette on Title Screen
     if (this.phase === 'menu') {
-      this.vfx.renderTitleBackdrop(ctx, this.viewW, this.viewH, this.elapsed);
+      this.vfx.renderTitleBackdrop(ctx, this.viewW, this.viewH, this.elapsed, this.titleDifficulty);
       return;
     }
 
@@ -1613,16 +1652,143 @@ export class BeachGameEngine {
     ctx.drawImage(this.atlas.boat, 5.0 * TILE_SIZE, Math.floor(19.5 * TILE_SIZE + Math.sin(this.elapsed * 2) * 2.5));
     this.buoys.forEach((b) => ctx.drawImage(this.atlas.buoy, Math.floor(b.x), Math.floor(b.y + Math.sin(this.elapsed * 2.4 + b.phase) * 2)));
 
-    // Pine trees along upper dunes
-    PINE_POSITIONS.forEach((p) => ctx.drawImage(this.atlas.pine, Math.floor(p.col * TILE_SIZE - 12), Math.floor(p.row * TILE_SIZE - 34)));
-
-    // Door glow markers
+    // Door ground glow markers (underneath player & customers)
     const pulse = 0.42 + (Math.sin(this.elapsed * 3.5) + 1) * 0.2;
     BEACH_BUILDINGS.forEach((b) => {
       const dx = b.doorCol * TILE_SIZE + 4;
       const dy = (b.row + b.h) * TILE_SIZE - 2;
       ctx.fillStyle = `rgba(244, 211, 94, ${pulse.toFixed(2)})`;
       ctx.fillRect(dx, dy, 24, 6);
+    });
+
+    // Ground-level unlocked placeholders for locked sunbeds (always underneath characters)
+    this.sunbeds.forEach((sb) => {
+      if (sb.unlocked) return;
+      ctx.fillStyle = 'rgba(120,88,45,0.18)';
+      ctx.fillRect(Math.floor(sb.x - 20), Math.floor(sb.y - 12), 40, 26);
+      ctx.strokeStyle = 'rgba(255,244,214,0.58)';
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(Math.floor(sb.x - 20), Math.floor(sb.y - 12), 40, 26);
+      ctx.setLineDash([]);
+    });
+
+    // Swimmers (in sea band, always below boardwalk/sand entities)
+    this.customers.forEach((c) => {
+      if (c.active && c.state === 'swimming') {
+        this.atlas.drawCustomer(ctx, c.x, c.y, c.variant, c.dir, this.elapsed, false, true, false);
+      }
+    });
+
+    // Full Y-depth sorted world layer (pines, lanterns, stalls, sunbeds, umbrellas, customers, player, palms)
+    const drawList: Array<{ sortY: number; draw: () => void }> = [];
+
+    PINE_POSITIONS.forEach((p) => {
+      const pxPos = Math.floor(p.col * TILE_SIZE - 12);
+      const pyPos = Math.floor(p.row * TILE_SIZE - 34);
+      drawList.push({
+        sortY: p.row * TILE_SIZE + 8,
+        draw: () => ctx.drawImage(this.atlas.pine, pxPos, pyPos),
+      });
+    });
+
+    BEACH_LANTERNS.forEach((l) => {
+      const lx = l.col * TILE_SIZE;
+      const ly = l.row * TILE_SIZE;
+      drawList.push({
+        sortY: ly + 8,
+        draw: () => {
+          ctx.fillStyle = '#4a3525';
+          ctx.fillRect(lx - 2, ly - 10, 4, 20);
+          ctx.fillStyle = '#ffe599';
+          ctx.fillRect(lx - 5, ly - 16, 10, 8);
+        },
+      });
+    });
+
+    this.stalls.forEach((s) => {
+      drawList.push({
+        sortY: s.y + 18,
+        draw: () => {
+          const spr = s.built ? this.atlas.stalls[s.type] : this.atlas.stallUnbuilt;
+          ctx.drawImage(spr, Math.floor(s.x - 40), Math.floor(s.y - 34));
+          if (s.built) {
+            const barW = 46;
+            const r = s.stock / s.maxStock;
+            ctx.fillStyle = 'rgba(12,24,34,0.85)';
+            ctx.fillRect(Math.floor(s.x - barW / 2), Math.floor(s.y + 24), barW, 6);
+            ctx.fillStyle = r <= 0 ? '#ef476f' : r < 0.35 ? '#f4a261' : '#52b788';
+            ctx.fillRect(Math.floor(s.x - barW / 2 + 1), Math.floor(s.y + 25), Math.floor((barW - 2) * r), 4);
+          }
+        },
+      });
+    });
+
+    this.sunbeds.forEach((sb) => {
+      if (!sb.unlocked) return;
+      drawList.push({
+        sortY: sb.y + 10,
+        draw: () => {
+          ctx.drawImage(
+            sb.needsCleanup || sb.hasTrash ? this.atlas.sunbedDirty : this.atlas.sunbedEmpty,
+            Math.floor(sb.x - 22),
+            Math.floor(sb.y - 14)
+          );
+          if (sb.occupiedBy !== -1) {
+            const c = this.customers[sb.occupiedBy];
+            if (c && c.active && c.state === 'sunbathing') {
+              this.atlas.drawCustomer(ctx, sb.x, sb.y - 2, c.variant, 'down', this.elapsed, false, false, true);
+            }
+          }
+          const sway = Math.sin(this.elapsed * (this.isStorm ? 4 : 1.4) + sb.swayPhase) * (this.isStorm ? 3.5 : 1.1);
+          ctx.drawImage(this.atlas.umbrellas[sb.umbrellaColorIdx], Math.floor(sb.x - 16 + sway), Math.floor(sb.y - 34));
+        },
+      });
+    });
+
+    this.customers.forEach((c) => {
+      if (!c.active || c.state === 'swimming' || c.state === 'sunbathing') return;
+      drawList.push({
+        sortY: c.y,
+        draw: () => {
+          const isWalking = c.state !== 'queued' && c.state !== 'sheltering';
+          this.atlas.drawCustomer(ctx, c.x, c.y, c.variant, c.dir, c.animTime, isWalking, false, false);
+        },
+      });
+    });
+
+    drawList.push({
+      sortY: this.player.y,
+      draw: () =>
+        drawPlayerCharacter(
+          ctx,
+          this.player.x,
+          this.player.y,
+          this.profile,
+          this.player.dir,
+          this.player.animTime,
+          this.player.isMoving,
+          this.player.carryingProduct,
+          this.player.actionTimer > 0
+        ),
+    });
+
+    PALM_POSITIONS.forEach((p, i) => {
+      const sway = Math.sin(this.elapsed * (this.isStorm ? 3.5 : 1.1) + i) * (this.isStorm ? 3 : 1.2);
+      const pxPos = Math.floor(p.col * TILE_SIZE - 16 + sway);
+      const pyPos = Math.floor(p.row * TILE_SIZE - 42);
+      drawList.push({
+        sortY: p.row * TILE_SIZE + 16,
+        draw: () => ctx.drawImage(this.atlas.palm, pxPos, pyPos),
+      });
+    });
+
+    drawList.sort((a, b) => a.sortY - b.sortY);
+    for (let i = 0; i < drawList.length; i++) drawList[i].draw();
+
+    // Door [E] prompts rendered above entities so they are never occluded
+    BEACH_BUILDINGS.forEach((b) => {
+      const dx = b.doorCol * TILE_SIZE + 4;
+      const dy = (b.row + b.h) * TILE_SIZE - 2;
       if (Math.hypot(dx + 12 - this.player.x, dy - this.player.y) < 76) {
         ctx.fillStyle = '#0d2232';
         ctx.fillRect(dx - 6, dy - 22, 36, 15);
@@ -1633,52 +1799,10 @@ export class BeachGameEngine {
       }
     });
 
-    // Beach lanterns
-    BEACH_LANTERNS.forEach((l) => {
-      const lx = l.col * TILE_SIZE;
-      const ly = l.row * TILE_SIZE;
-      ctx.fillStyle = '#4a3525';
-      ctx.fillRect(lx - 2, ly - 10, 4, 20);
-      ctx.fillStyle = '#ffe599';
-      ctx.fillRect(lx - 5, ly - 16, 10, 8);
-    });
-
-    // Stalls
-    this.stalls.forEach((s) => {
-      const spr = s.built ? this.atlas.stalls[s.type] : this.atlas.stallUnbuilt;
-      ctx.drawImage(spr, Math.floor(s.x - 40), Math.floor(s.y - 34));
-      if (s.built) {
-        const barW = 46;
-        const r = s.stock / s.maxStock;
-        ctx.fillStyle = 'rgba(12,24,34,0.85)';
-        ctx.fillRect(Math.floor(s.x - barW / 2), Math.floor(s.y + 24), barW, 6);
-        ctx.fillStyle = r <= 0 ? '#ef476f' : r < 0.35 ? '#f4a261' : '#52b788';
-        ctx.fillRect(Math.floor(s.x - barW / 2 + 1), Math.floor(s.y + 25), Math.floor((barW - 2) * r), 4);
-      }
-    });
-
-    // Sunbeds
+    // Clean top-layer status badges (non-overlapping icons above queued/sunbathing guests & sunbed states)
     this.sunbeds.forEach((sb) => {
-      if (!sb.unlocked) {
-        ctx.fillStyle = 'rgba(120,88,45,0.18)';
-        ctx.fillRect(Math.floor(sb.x - 20), Math.floor(sb.y - 12), 40, 26);
-        ctx.strokeStyle = 'rgba(255,244,214,0.58)';
-        ctx.setLineDash([4, 3]);
-        ctx.strokeRect(Math.floor(sb.x - 20), Math.floor(sb.y - 12), 40, 26);
-        ctx.setLineDash([]);
-        return;
-      }
-      ctx.drawImage(sb.needsCleanup || sb.hasTrash ? this.atlas.sunbedDirty : this.atlas.sunbedEmpty, Math.floor(sb.x - 22), Math.floor(sb.y - 14));
-      if (sb.occupiedBy !== -1) {
-        const c = this.customers[sb.occupiedBy];
-        if (c && c.active && c.state === 'sunbathing') {
-          this.atlas.drawCustomer(ctx, sb.x, sb.y - 2, c.variant, this.elapsed, false, false, true);
-        }
-      }
-      const sway = Math.sin(this.elapsed * (this.isStorm ? 4 : 1.4) + sb.swayPhase) * (this.isStorm ? 3.5 : 1.1);
-      ctx.drawImage(this.atlas.umbrellas[sb.umbrellaColorIdx], Math.floor(sb.x - 16 + sway), Math.floor(sb.y - 34));
+      if (!sb.unlocked) return;
       if (sb.feeDue > 0) {
-        // Single crisp gold coin dot indicator instead of stacked floating numbers
         ctx.fillStyle = '#2b2016';
         ctx.fillRect(Math.floor(sb.x - 7), Math.floor(sb.y - 44), 14, 10);
         ctx.fillStyle = '#f2c94c';
@@ -1687,31 +1811,37 @@ export class BeachGameEngine {
         ctx.fillRect(Math.floor(sb.x - 3), Math.floor(sb.y - 41), 3, 2);
       } else if (sb.hasTrash) {
         ctx.drawImage(this.atlas.trashIcon, Math.floor(sb.x - 8), Math.floor(sb.y - 44));
+      } else if (sb.occupiedBy !== -1) {
+        const c = this.customers[sb.occupiedBy];
+        if (c && c.active && c.state === 'sunbathing') {
+          this.atlas.drawRelaxBadge(
+            ctx,
+            sb.x,
+            sb.y - 36,
+            c.wantProduct,
+            Boolean(c.wantProduct && !c.hasBought),
+            c.mood,
+            this.elapsed
+          );
+        }
       }
     });
 
-    // Swimmers, Walking Customers & Boy Player
-    this.customers.forEach((c) => {
-      if (c.active && c.state === 'swimming') {
-        this.atlas.drawCustomer(ctx, c.x, c.y, c.variant, this.elapsed, false, true, false);
+    // Queued customers: front gets product desire + patience bar; followers get staggered compact mood dot
+    this.stalls.forEach((s) => {
+      if (!s.built) return;
+      for (let qIdx = 0; qIdx < s.queueIds.length; qIdx++) {
+        const cIdx = s.queueIds[qIdx];
+        const c = this.customers[cIdx];
+        if (!c || !c.active || c.state !== 'queued') continue;
+        const pRatio = c.maxPatience > 0 ? c.patience / c.maxPatience : 1;
+        if (qIdx === 0) {
+          this.atlas.drawQueueBadge(ctx, c.x, c.y - 26, c.wantProduct || s.type, pRatio, true);
+        } else if (qIdx <= 3) {
+          const offsetX = qIdx % 2 === 1 ? -14 : 14;
+          this.atlas.drawQueueBadge(ctx, c.x + offsetX, c.y - 16, null, pRatio, false);
+        }
       }
-    });
-    this.customers.forEach((c) => {
-      if (c.active && c.state !== 'swimming' && c.state !== 'sunbathing' && c.y <= this.player.y) {
-        this.atlas.drawCustomer(ctx, c.x, c.y, c.variant, c.animTime, c.state !== 'queued', false, false);
-      }
-    });
-    drawPlayerCharacter(ctx, this.player.x, this.player.y, this.profile, this.player.dir, this.player.animTime, this.player.isMoving, this.player.carryingProduct, this.player.actionTimer > 0);
-    this.customers.forEach((c) => {
-      if (c.active && c.state !== 'swimming' && c.state !== 'sunbathing' && c.y > this.player.y) {
-        this.atlas.drawCustomer(ctx, c.x, c.y, c.variant, c.animTime, c.state !== 'queued', false, false);
-      }
-    });
-
-    // Swaying beach palms
-    PALM_POSITIONS.forEach((p, i) => {
-      const sway = Math.sin(this.elapsed * (this.isStorm ? 3.5 : 1.1) + i) * (this.isStorm ? 3 : 1.2);
-      ctx.drawImage(this.atlas.palm, Math.floor(p.col * TILE_SIZE - 16 + sway), Math.floor(p.row * TILE_SIZE - 42));
     });
   }
 
@@ -1720,8 +1850,6 @@ export class BeachGameEngine {
     ctx.drawImage(this.atlas.rooms[this.area], 0, 0);
 
     if (this.area === 'storage') {
-      // Friendly storekeeper behind prep counter
-      this.atlas.drawStorekeeper(ctx, 8 * TILE_SIZE, 5.4 * TILE_SIZE, this.elapsed);
       // Live shelf counts
       const shelves: Array<{ col: number; type: ProductType }> = [
         { col: 2.95, type: 'water' },
@@ -1735,11 +1863,55 @@ export class BeachGameEngine {
         ctx.fillStyle = 'rgba(15, 34, 48, 0.88)';
         ctx.fillRect(Math.floor(sh.col * TILE_SIZE - 22), Math.floor(3.6 * TILE_SIZE), 44, 14);
         ctx.fillStyle = this.warehouseStock[sh.type] > 0 ? '#95d5b2' : '#ef767a';
-        ctx.fillText(`${this.warehouseStock[sh.type]}/${WAREHOUSE_CAP_PER_PRODUCT}`, Math.floor(sh.col * TILE_SIZE), Math.floor(3.6 * TILE_SIZE + 10.5));
+        ctx.fillText(
+          `${this.warehouseStock[sh.type]}/${WAREHOUSE_CAP_PER_PRODUCT}`,
+          Math.floor(sh.col * TILE_SIZE),
+          Math.floor(3.6 * TILE_SIZE + 10.5)
+        );
       });
+
+      const keeperY = 5.4 * TILE_SIZE;
+      if (this.player.y < keeperY) {
+        drawPlayerCharacter(
+          ctx,
+          this.player.x,
+          this.player.y,
+          this.profile,
+          this.player.dir,
+          this.player.animTime,
+          this.player.isMoving,
+          this.player.carryingProduct,
+          this.player.actionTimer > 0
+        );
+        this.atlas.drawStorekeeper(ctx, 8 * TILE_SIZE, keeperY, this.elapsed);
+      } else {
+        this.atlas.drawStorekeeper(ctx, 8 * TILE_SIZE, keeperY, this.elapsed);
+        drawPlayerCharacter(
+          ctx,
+          this.player.x,
+          this.player.y,
+          this.profile,
+          this.player.dir,
+          this.player.animTime,
+          this.player.isMoving,
+          this.player.carryingProduct,
+          this.player.actionTimer > 0
+        );
+      }
+      return;
     }
 
-    drawPlayerCharacter(ctx, this.player.x, this.player.y, this.profile, this.player.dir, this.player.animTime, this.player.isMoving, this.player.carryingProduct, this.player.actionTimer > 0);
+    drawPlayerCharacter(
+      ctx,
+      this.player.x,
+      this.player.y,
+      this.profile,
+      this.player.dir,
+      this.player.animTime,
+      this.player.isMoving,
+      this.player.carryingProduct,
+      this.player.actionTimer > 0
+    );
   }
 
   public dispose() {

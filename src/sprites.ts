@@ -63,15 +63,253 @@ export interface SpriteAtlas {
     x: number,
     y: number,
     variant: number,
+    dir: FacingDir,
     animTime: number,
     isMoving: boolean,
     swimming: boolean,
     lyingDown: boolean
   ) => void;
   drawStorekeeper: (ctx: CanvasRenderingContext2D, x: number, y: number, animTime: number) => void;
+  drawQueueBadge: (
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    product: ProductType | null,
+    patienceRatio: number,
+    isFront: boolean
+  ) => void;
+  drawRelaxBadge: (
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    product: ProductType | null,
+    wantsDrink: boolean,
+    mood: number,
+    elapsed: number
+  ) => void;
 }
 
-// Always male (Erkek) player character with crisp hat, shirt, 4-dir walk & water jug/tray carrying pose
+const OUTLINE_RGB: [number, number, number] = [27, 22, 32]; // warm dark espresso-navy ink
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function shadeHex(hex: string, factor: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const nr = clamp(factor >= 1 ? r + (255 - r) * (factor - 1) : r * factor);
+  const ng = clamp(factor >= 1 ? g + (255 - g) * (factor - 1) : g * factor);
+  const nb = clamp(factor >= 1 ? b + (255 - b) * (factor - 1) : b * factor);
+  return `#${nr.toString(16).padStart(2, '0')}${ng.toString(16).padStart(2, '0')}${nb.toString(16).padStart(2, '0')}`;
+}
+
+// Applies a crisp 4-neighbor 1px dark outline around all opaque pixels on an offscreen sprite buffer
+function applyPixelOutline(canvas: HTMLCanvasElement, rgb: [number, number, number] = OUTLINE_RGB): HTMLCanvasElement {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const w = canvas.width;
+  const h = canvas.height;
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const out = new Uint8ClampedArray(d);
+  const isSolid = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return false;
+    return d[(y * w + x) * 4 + 3] > 180;
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (d[idx + 3] > 10) continue;
+      if (isSolid(x - 1, y) || isSolid(x + 1, y) || isSolid(x, y - 1) || isSolid(x, y + 1)) {
+        out[idx] = rgb[0];
+        out[idx + 1] = rgb[1];
+        out[idx + 2] = rgb[2];
+        out[idx + 3] = 255;
+      }
+    }
+  }
+  img.data.set(out);
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+// Pre-rendered player body & carried item caches (zero per-frame pixel allocation)
+const playerBodyCache = new Map<string, HTMLCanvasElement>();
+const carriedItemCache = new Map<ProductType, HTMLCanvasElement>();
+
+function bakeCarriedItem(type: ProductType): HTMLCanvasElement {
+  const cached = carriedItemCache.get(type);
+  if (cached) return cached;
+  const [c, ctx] = makeCanvas(20, 18);
+  if (type === 'water') {
+    px(ctx, 5, 5, 10, 11, '#2b95cf');
+    px(ctx, 6, 4, 8, 2, '#5cc2f2');
+    px(ctx, 6, 6, 2, 8, '#a8e6ff');
+    px(ctx, 12, 6, 2, 9, '#1f6e9c');
+    px(ctx, 6, 9, 8, 1, '#7bd5fc');
+    px(ctx, 6, 12, 8, 1, '#2379ab');
+    px(ctx, 7, 1, 6, 3, '#1f5e88');
+    px(ctx, 8, 1, 4, 1, '#f8f4e8');
+  } else if (type === 'lemonade') {
+    px(ctx, 2, 8, 16, 8, '#8a5d34');
+    px(ctx, 3, 9, 14, 6, '#bd8b52');
+    px(ctx, 4, 11, 12, 1, '#734b27');
+    px(ctx, 4, 3, 5, 6, '#f2c94c');
+    px(ctx, 5, 4, 1, 4, '#fff5b8');
+    px(ctx, 11, 3, 5, 6, '#f2c94c');
+    px(ctx, 12, 4, 1, 4, '#fff5b8');
+    px(ctx, 5, 2, 3, 1, '#2a9d8f');
+    px(ctx, 12, 2, 3, 1, '#2a9d8f');
+  } else if (type === 'icecream') {
+    px(ctx, 2, 8, 16, 8, '#8a5d34');
+    px(ctx, 3, 9, 14, 6, '#d9d3c7');
+    px(ctx, 5, 4, 4, 4, '#e8828e');
+    px(ctx, 6, 4, 1, 2, '#ffd6de');
+    px(ctx, 11, 4, 4, 4, '#7fd6c2');
+    px(ctx, 12, 4, 1, 2, '#d8fff5');
+    px(ctx, 8, 2, 4, 5, '#f8f4e8');
+    px(ctx, 9, 2, 2, 2, '#e6b13c');
+  } else {
+    px(ctx, 2, 9, 16, 7, '#8a5d34');
+    px(ctx, 3, 10, 14, 5, '#c79b65');
+    // Simit ring & golden toast
+    px(ctx, 4, 5, 5, 5, '#c97e38');
+    px(ctx, 5, 6, 3, 3, '#c79b65');
+    px(ctx, 5, 5, 1, 1, '#f8ebd2');
+    px(ctx, 10, 4, 6, 6, '#e9b949');
+    px(ctx, 11, 5, 4, 4, '#f5d784');
+    px(ctx, 12, 7, 2, 1, '#d95c48');
+  }
+  applyPixelOutline(c);
+  carriedItemCache.set(type, c);
+  return c;
+}
+
+// Original clean, outlineless, small symmetric pixel player sprite matching image_b3dd42de.png
+function bakePlayerFrame(
+  hatColor: CharacterProfile['hatColor'],
+  outfitColor: CharacterProfile['outfitColor'],
+  dir: FacingDir,
+  frame: number,
+  carryingPose: boolean
+): HTMLCanvasElement {
+  const key = `orig_${hatColor}_${outfitColor}_${dir}_${frame}_${carryingPose ? 1 : 0}`;
+  const cached = playerBodyCache.get(key);
+  if (cached) return cached;
+
+  const hat = HAT_COLORS[hatColor] ?? HAT_COLORS.turquoise;
+  const outfit = OUTFIT_COLORS[outfitColor] ?? OUTFIT_COLORS.coral;
+
+  const shirt = outfit.shirt;
+  const shirtStripe = shadeHex(shirt, 1.48); // #f5b3a6 on coral
+  const panelCream = '#f9f3e5';
+  const sideNavy = outfit.overalls; // #29485c
+  const legNavy = '#2b546b';
+  const skin = '#f2c59d';
+  const skinShade = '#dfad84';
+  const hair = '#3c2c21';
+  const eye = '#24201c';
+
+  const [c, ctx] = makeCanvas(20, 26);
+
+  const bob = frame === 1 ? 1 : frame === 2 || frame === 4 ? -1 : 0;
+  const lStep = frame === 2 ? -1 : frame === 4 ? 1 : 0;
+  const rStep = frame === 2 ? 1 : frame === 4 ? -1 : 0;
+
+  const cx = 10;
+  const topY = 3 + bob;
+  const isSide = dir === 'left' || dir === 'right';
+
+  // Legs (dark teal-navy, symmetric)
+  if (isSide) {
+    px(ctx, cx - 2 + rStep, topY + 18, 4, 3, shadeHex(legNavy, 0.88));
+    px(ctx, cx - 2 + lStep, topY + 18, 4, 3, legNavy);
+  } else {
+    px(ctx, cx - 5, topY + 18 + lStep, 4, 3, legNavy);
+    px(ctx, cx + 1, topY + 18 + rStep, 4, 3, shadeHex(legNavy, 0.92));
+  }
+
+  // Lower torso: cream center panel flanked by dark navy strips
+  if (isSide) {
+    px(ctx, cx - 4, topY + 14, 8, 4, sideNavy);
+    px(ctx, cx - 2, topY + 14, 4, 4, panelCream);
+  } else {
+    px(ctx, cx - 5, topY + 14, 10, 4, sideNavy);
+    px(ctx, cx - 3, topY + 14, 6, 4, panelCream);
+    px(ctx, cx - 5, topY + 14, 2, 1, shadeHex(shirt, 0.86));
+    px(ctx, cx + 3, topY + 14, 2, 1, shadeHex(shirt, 0.86));
+  }
+
+  // Upper torso: horizontal-striped shirt
+  if (isSide) {
+    px(ctx, cx - 4, topY + 11, 8, 1, shirt);
+    px(ctx, cx - 4, topY + 12, 8, 1, shirtStripe);
+    px(ctx, cx - 4, topY + 13, 8, 1, shirt);
+  } else {
+    px(ctx, cx - 5, topY + 11, 10, 1, shirt);
+    px(ctx, cx - 5, topY + 12, 10, 1, shirtStripe);
+    px(ctx, cx - 5, topY + 13, 10, 1, shirt);
+  }
+
+  // Small symmetric hands/arms
+  if (carryingPose) {
+    if (isSide) {
+      px(ctx, cx - 1, topY + 7, 2, 4, skin);
+    } else {
+      px(ctx, cx - 6, topY + 7, 2, 4, skin);
+      px(ctx, cx + 4, topY + 7, 2, 4, skinShade);
+    }
+  } else if (isSide) {
+    px(ctx, cx - 1, topY + 11 + lStep, 2, 2, skin);
+  } else {
+    px(ctx, cx - 6, topY + 11 + lStep, 1, 3, skin);
+    px(ctx, cx + 5, topY + 11 + rStep, 1, 3, skinShade);
+  }
+
+  // Plain fair-skin face
+  if (dir === 'up') {
+    px(ctx, cx - 5, topY + 6, 10, 4, hair);
+    px(ctx, cx - 4, topY + 10, 8, 1, skinShade);
+  } else if (isSide) {
+    px(ctx, cx - 4, topY + 6, 8, 5, skin);
+    if (dir === 'right') {
+      px(ctx, cx - 4, topY + 6, 3, 4, hair);
+      px(ctx, cx + 2, topY + 8, 1, 1, eye);
+    } else {
+      px(ctx, cx + 1, topY + 6, 3, 4, hair);
+      px(ctx, cx - 3, topY + 8, 1, 1, eye);
+    }
+  } else {
+    px(ctx, cx - 5, topY + 6, 10, 5, skin);
+    px(ctx, cx - 5, topY + 6, 10, 1, hair);
+    px(ctx, cx - 3, topY + 8, 1, 1, eye);
+    px(ctx, cx + 2, topY + 8, 1, 1, eye);
+  }
+
+  // Turquoise cap with yellow band & dark brim (outlineless)
+  if (isSide) {
+    px(ctx, cx - 4, topY, 8, 1, hat.main);
+    px(ctx, cx - 5, topY + 1, 10, 2, hat.main);
+    px(ctx, cx - 5, topY + 3, 10, 1, hat.band);
+    if (dir === 'right') {
+      px(ctx, cx - 4, topY + 4, 10, 2, hat.dark);
+    } else {
+      px(ctx, cx - 6, topY + 4, 10, 2, hat.dark);
+    }
+  } else {
+    px(ctx, cx - 4, topY, 8, 1, hat.main);
+    px(ctx, cx - 5, topY + 1, 10, 2, hat.main);
+    px(ctx, cx - 5, topY + 3, 10, 1, hat.band);
+    px(ctx, cx - 5, topY + 4, 10, 2, hat.dark);
+  }
+
+  playerBodyCache.set(key, c);
+  return c;
+}
+
 export function drawPlayerCharacter(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -83,77 +321,33 @@ export function drawPlayerCharacter(
   carrying: ProductType | null,
   acting = false
 ) {
-  const hat = HAT_COLORS[profile.hatColor];
-  const outfit = OUTFIT_COLORS[profile.outfitColor];
-  const stride = isMoving ? Math.sin(animTime * 11) * 2.6 : 0;
-  const bob = isMoving ? Math.abs(Math.sin(animTime * 11)) * -2 : Math.sin(animTime * 3) * -0.5;
+  const frame = isMoving ? 2 + (Math.floor(animTime * 9) % 4) : Math.floor(animTime * 2) % 2;
+  const sprite = bakePlayerFrame(profile.hatColor, profile.outfitColor, dir, frame, Boolean(carrying));
 
   ctx.save();
-  ctx.translate(Math.floor(x), Math.floor(y));
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
 
-  // Crisp oval drop shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.fillRect(-9, -2, 18, 6);
+  // Soft ground shadow
+  ctx.fillStyle = 'rgba(32, 36, 28, 0.24)';
+  ctx.fillRect(ix - 7, iy - 2, 14, 4);
+  ctx.fillRect(ix - 5, iy - 3, 10, 6);
 
-  const bx = -12;
-  const by = -24 + bob;
+  ctx.drawImage(sprite, ix - 10, iy - 24);
 
-  // Legs & beach sneakers
-  px(ctx, bx + 6, by + 20 + stride, 4, 6, '#e5b28c');
-  px(ctx, bx + 14, by + 20 - stride, 4, 6, '#e5b28c');
-  px(ctx, bx + 5, by + 24 + stride, 6, 3, '#1b4965');
-  px(ctx, bx + 13, by + 24 - stride, 6, 3, '#1b4965');
-
-  // Boy coastal shorts & striped t-shirt
-  px(ctx, bx + 4, by + 9, 16, 8, outfit.shirt);
-  px(ctx, bx + 4, by + 12, 16, 2, 'rgba(255,255,255,0.45)');
-  px(ctx, bx + 5, by + 16, 14, 5, outfit.overalls);
-  // Crisp waist apron for beach host look
-  px(ctx, bx + 8, by + 15, 8, 6, '#f8f4e8');
-
-  // Arms
   if (carrying) {
-    px(ctx, bx + 2, by + 2, 3, 10, '#f1c29b');
-    px(ctx, bx + 19, by + 2, 3, 10, '#f1c29b');
-  } else {
-    px(ctx, bx + 2, by + 10 - stride * 0.5, 3, 7, '#f1c29b');
-    px(ctx, bx + 19, by + 10 + stride * 0.5, 3, 7, '#f1c29b');
-  }
-
-  // Head
-  px(ctx, bx + 6, by + 1, 12, 9, '#f1c29b');
-
-  // Short dark hair
-  px(ctx, bx + 5, by + 1, 14, 3, '#2d1e15');
-  if (dir === 'up') {
-    px(ctx, bx + 5, by + 2, 14, 7, '#2d1e15');
-  } else {
-    const ex = dir === 'left' ? -2 : dir === 'right' ? 2 : 0;
-    px(ctx, bx + 8 + ex, by + 5, 2, 2, '#1d1e22');
-    px(ctx, bx + 14 + ex, by + 5, 2, 2, '#1d1e22');
-  }
-
-  // Sporty coastal visor cap
-  px(ctx, bx + 4, by - 5, 16, 6, hat.main);
-  px(ctx, bx + 6, by - 6, 12, 2, hat.main);
-  const visorX = dir === 'left' ? bx + 1 : dir === 'right' ? bx + 9 : bx + 4;
-  px(ctx, visorX, by - 1, 14, 3, hat.dark);
-  px(ctx, bx + 5, by - 2, 14, 1, hat.band);
-
-  // Carried water damacana / tray crate
-  if (carrying === 'water') {
-    px(ctx, -6, by - 16, 12, 14, '#3ea4db');
-    px(ctx, -4, by - 14, 3, 8, '#9be0ff');
-    px(ctx, -3, by - 19, 6, 4, '#2171a6');
-    px(ctx, -2, by - 19, 4, 2, '#f8f4e8');
-  } else if (carrying) {
-    const col =
-      carrying === 'lemonade' ? '#f2c94c' : carrying === 'icecream' ? '#e8828e' : '#52b788';
-    px(ctx, -9, by - 12, 18, 10, '#8f6239');
-    px(ctx, -7, by - 10, 14, 6, '#c79b65');
-    px(ctx, -5, by - 14, 10, 4, col);
+    const item = bakeCarriedItem(carrying);
+    const carryBob = isMoving && (frame === 2 || frame === 4) ? -1 : frame === 1 ? 1 : 0;
+    ctx.drawImage(item, ix - 10, iy - 38 + carryBob);
   } else if (acting) {
-    px(ctx, bx + 19, by + 8, 6, 4, '#ffe082');
+    const sp = Math.floor(animTime * 12) % 2;
+    const sx = dir === 'left' ? ix - 10 : ix + 6;
+    const sy = iy - 16 - sp;
+    ctx.fillStyle = '#fff5b8';
+    ctx.fillRect(sx, sy + 1, 5, 1);
+    ctx.fillRect(sx + 2, sy - 1, 1, 5);
+    ctx.fillStyle = '#f2c94c';
+    ctx.fillRect(sx + 2, sy + 1, 1, 1);
   }
 
   ctx.restore();
@@ -655,14 +849,239 @@ function buildUnbuiltStall(): HTMLCanvasElement {
   return c;
 }
 
-const CUSTOMER_VARIANTS = [
-  { skin: '#f1c29b', hair: '#4a2e1d', top: '#e76f51', bot: '#264653', hat: '#f4d35e' },
-  { skin: '#e0a97f', hair: '#1d1d22', top: '#2a9d8f', bot: '#f4f1de', hat: '' },
-  { skin: '#f5cfa8', hair: '#c98a3b', top: '#4ea8de', bot: '#e9c46a', hat: '#fff8eb' },
-  { skin: '#c98e64', hair: '#231610', top: '#f4a261', bot: '#2b547e', hat: '' },
-  { skin: '#ecc09c', hair: '#6d3528', top: '#d65db1', bot: '#3d405b', hat: '#f5e6c8' },
-  { skin: '#f4d0b2', hair: '#3b2b20', top: '#52b788', bot: '#1d3557', hat: '#e9c46a' },
+interface CustomerVariantDef {
+  skin: string;
+  hair: string;
+  top: string;
+  bot: string;
+  hat: string; // '' = bare hair
+}
+
+// Original outlineless NPC palettes sampled from image_b3dd42de.png
+const CUSTOMER_VARIANTS: CustomerVariantDef[] = [
+  { skin: '#efc096', hair: '#824f3c', top: '#d967b2', bot: '#4b4c62', hat: '#f0dbb3' }, // Cream hat + lavender shirt
+  { skin: '#efc096', hair: '#553a27', top: '#e97858', bot: '#35515a', hat: '#edcd61' }, // Yellow hat + coral-orange shirt
+  { skin: '#e6b38a', hair: '#33251c', top: '#f5a767', bot: '#3a5e82', hat: '' },        // Bare hair + warm amber shirt
+  { skin: '#f3cba5', hair: '#553a27', top: '#9c5f9b', bot: '#2b546b', hat: '#f0dbb3' }, // Cream hat + plum shirt
 ];
+
+const customerCache = new Map<string, HTMLCanvasElement>();
+const swimCache = new Map<string, HTMLCanvasElement>();
+const lyingCache = new Map<string, HTMLCanvasElement>();
+const storekeeperCache: HTMLCanvasElement[] = [];
+
+function bakeCustomerFrame(variantIdx: number, dir: FacingDir, frame: number): HTMLCanvasElement {
+  const vIdx = ((variantIdx % CUSTOMER_VARIANTS.length) + CUSTOMER_VARIANTS.length) % CUSTOMER_VARIANTS.length;
+  const key = `orig_${vIdx}_${dir}_${frame}`;
+  const cached = customerCache.get(key);
+  if (cached) return cached;
+
+  const v = CUSTOMER_VARIANTS[vIdx];
+  const skinShade = shadeHex(v.skin, 0.9);
+  const topStripe = shadeHex(v.top, 1.24);
+  const eye = '#24201c';
+
+  const [c, ctx] = makeCanvas(20, 26);
+
+  const bob = frame === 1 ? 1 : frame === 2 || frame === 4 ? -1 : 0;
+  const lStep = frame === 2 ? -1 : frame === 4 ? 1 : 0;
+  const rStep = frame === 2 ? 1 : frame === 4 ? -1 : 0;
+
+  const cx = 10;
+  const topY = 5 + bob;
+  const isSide = dir === 'left' || dir === 'right';
+
+  if (isSide) {
+    px(ctx, cx - 2 + rStep, topY + 16, 4, 3, shadeHex(v.bot, 0.88));
+    px(ctx, cx - 2 + lStep, topY + 16, 4, 3, v.bot);
+    px(ctx, cx - 4, topY + 13, 8, 3, v.bot);
+    px(ctx, cx - 4, topY + 8, 8, 1, topStripe);
+    px(ctx, cx - 4, topY + 9, 8, 4, v.top);
+    px(ctx, cx - 1, topY + 9 + lStep, 2, 2, v.skin);
+  } else {
+    px(ctx, cx - 5, topY + 16 + lStep, 4, 3, v.bot);
+    px(ctx, cx + 1, topY + 16 + rStep, 4, 3, shadeHex(v.bot, 0.92));
+    px(ctx, cx - 5, topY + 13, 10, 3, v.bot);
+    px(ctx, cx - 5, topY + 8, 10, 1, topStripe);
+    px(ctx, cx - 5, topY + 9, 10, 4, v.top);
+    px(ctx, cx - 6, topY + 9 + lStep, 1, 3, v.skin);
+    px(ctx, cx + 5, topY + 9 + rStep, 1, 3, skinShade);
+  }
+
+  if (dir === 'up') {
+    px(ctx, cx - 5, topY + 3, 10, 4, v.hair);
+    px(ctx, cx - 4, topY + 7, 8, 1, skinShade);
+  } else if (isSide) {
+    px(ctx, cx - 4, topY + 3, 8, 5, v.skin);
+    if (dir === 'right') {
+      px(ctx, cx - 4, topY + 3, 3, 4, v.hair);
+      px(ctx, cx + 2, topY + 5, 1, 1, eye);
+    } else {
+      px(ctx, cx + 1, topY + 3, 3, 4, v.hair);
+      px(ctx, cx - 3, topY + 5, 1, 1, eye);
+    }
+  } else {
+    px(ctx, cx - 5, topY + 3, 10, 5, v.skin);
+    px(ctx, cx - 5, topY + 3, 10, 1, v.hair);
+    px(ctx, cx - 3, topY + 5, 1, 1, eye);
+    px(ctx, cx + 2, topY + 5, 1, 1, eye);
+  }
+
+  if (v.hat) {
+    if (isSide) {
+      px(ctx, cx - 5, topY + 1, 10, 2, v.hat);
+    } else {
+      px(ctx, cx - 6, topY + 1, 12, 2, v.hat);
+    }
+  }
+
+  customerCache.set(key, c);
+  return c;
+}
+
+function bakeSwimmingFrame(variantIdx: number, frame: number): HTMLCanvasElement {
+  const vIdx = ((variantIdx % CUSTOMER_VARIANTS.length) + CUSTOMER_VARIANTS.length) % CUSTOMER_VARIANTS.length;
+  const key = `orig_${vIdx}_${frame}`;
+  const cached = swimCache.get(key);
+  if (cached) return cached;
+
+  const v = CUSTOMER_VARIANTS[vIdx];
+  const [c, ctx] = makeCanvas(20, 18);
+  const bob = frame === 1 ? 1 : 0;
+
+  px(ctx, 5, 9 + bob, 10, 4, v.top);
+  px(ctx, 4, 10 + (frame === 1 ? 0 : 1), 1, 2, v.skin);
+  px(ctx, 15, 10 + (frame === 1 ? 1 : 0), 1, 2, shadeHex(v.skin, 0.9));
+  px(ctx, 5, 4 + bob, 10, 5, v.skin);
+  px(ctx, 5, 4 + bob, 10, 1, v.hair);
+  px(ctx, 7, 6 + bob, 1, 1, '#24201c');
+  px(ctx, 12, 6 + bob, 1, 1, '#24201c');
+  if (v.hat) px(ctx, 4, 2 + bob, 12, 2, v.hat);
+  ctx.fillStyle = 'rgba(235, 250, 255, 0.85)';
+  ctx.fillRect(3, 12 + bob, 14, 2);
+  ctx.fillStyle = 'rgba(130, 214, 232, 0.55)';
+  ctx.fillRect(5, 14 + bob, 10, 1);
+
+  swimCache.set(key, c);
+  return c;
+}
+
+function bakeLyingFrame(variantIdx: number, frame: number): HTMLCanvasElement {
+  const vIdx = ((variantIdx % CUSTOMER_VARIANTS.length) + CUSTOMER_VARIANTS.length) % CUSTOMER_VARIANTS.length;
+  const key = `orig_${vIdx}_${frame}`;
+  const cached = lyingCache.get(key);
+  if (cached) return cached;
+
+  const v = CUSTOMER_VARIANTS[vIdx];
+  const breath = frame === 1 ? -1 : 0;
+  const [c, ctx] = makeCanvas(24, 16);
+
+  px(ctx, 2, 6, 5, 4, v.skin);
+  px(ctx, 6, 5, 5, 6, v.bot);
+  px(ctx, 11, 5 + breath, 5, 6 - breath, v.top);
+  px(ctx, 16, 5, 5, 5, v.skin);
+  px(ctx, 19, 5, 2, 5, v.hair);
+  if (v.hat) px(ctx, 16, 3, 6, 2, v.hat);
+
+  lyingCache.set(key, c);
+  return c;
+}
+
+function bakeStorekeeperFrame(frame: number): HTMLCanvasElement {
+  if (storekeeperCache[frame]) return storekeeperCache[frame];
+  const [c, ctx] = makeCanvas(20, 26);
+  const bob = frame === 1 ? 1 : 0;
+  const cx = 10;
+  const topY = 3 + bob;
+
+  px(ctx, cx - 5, topY + 18, 4, 3, '#2b546b');
+  px(ctx, cx + 1, topY + 18, 4, 3, '#24485c');
+  px(ctx, cx - 5, topY + 14, 10, 4, '#29485c');
+  px(ctx, cx - 3, topY + 14, 6, 4, '#f9f3e5');
+
+  px(ctx, cx - 5, topY + 11, 10, 3, '#3a6f8f');
+  px(ctx, cx - 5, topY + 12, 10, 1, '#6fa0bd');
+  px(ctx, cx - 6, topY + 11, 1, 3, '#e6b28a');
+  px(ctx, cx + 5, topY + 11, 1, 3, '#d19b71');
+
+  px(ctx, cx - 5, topY + 6, 10, 5, '#e6b28a');
+  px(ctx, cx - 3, topY + 8, 1, 1, '#24201c');
+  px(ctx, cx + 2, topY + 8, 1, 1, '#24201c');
+  px(ctx, cx - 2, topY + 9, 4, 1, '#4a3020');
+  px(ctx, cx - 4, topY, 8, 1, '#1d344e');
+  px(ctx, cx - 5, topY + 1, 10, 2, '#1d344e');
+  px(ctx, cx - 5, topY + 3, 10, 1, '#f2c94c');
+  px(ctx, cx - 5, topY + 4, 10, 2, '#15273b');
+
+  storekeeperCache[frame] = c;
+  return c;
+}
+
+function buildProductBubble(product: ProductType): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 17);
+  // Crisp wood-framed cream micro-bubble with tail
+  px(ctx, 1, 0, 14, 14, '#2b1e14');
+  px(ctx, 2, 1, 12, 12, '#faf3e3');
+  px(ctx, 2, 1, 12, 1, '#e8c468');
+  px(ctx, 6, 13, 4, 2, '#2b1e14');
+  px(ctx, 7, 13, 2, 1, '#faf3e3');
+
+  if (product === 'water') {
+    px(ctx, 7, 3, 2, 2, '#2a86b5');
+    px(ctx, 6, 5, 4, 2, '#3ea4db');
+    px(ctx, 5, 7, 6, 3, '#2a86b5');
+    px(ctx, 6, 10, 4, 1, '#1f6488');
+    px(ctx, 6, 6, 1, 2, '#a8e6ff');
+  } else if (product === 'lemonade') {
+    px(ctx, 5, 5, 6, 6, '#f2c94c');
+    px(ctx, 6, 6, 4, 4, '#ffe880');
+    px(ctx, 5, 5, 6, 1, '#fff8cf');
+    px(ctx, 8, 2, 1, 3, '#d95c48'); // straw
+    px(ctx, 9, 2, 2, 1, '#2a9d8f');
+  } else if (product === 'icecream') {
+    px(ctx, 6, 8, 4, 3, '#d49a5a');
+    px(ctx, 7, 11, 2, 1, '#b57b3d');
+    px(ctx, 5, 4, 6, 4, '#e8828e');
+    px(ctx, 6, 3, 4, 1, '#ffccd5');
+    px(ctx, 6, 5, 1, 1, '#fff0f3');
+  } else {
+    px(ctx, 4, 5, 8, 5, '#c97e38');
+    px(ctx, 5, 6, 6, 3, '#f2c94c');
+    px(ctx, 6, 7, 4, 1, '#d95c48');
+    px(ctx, 5, 5, 1, 1, '#faf3e3');
+    px(ctx, 9, 5, 1, 1, '#faf3e3');
+  }
+  return c;
+}
+
+function buildMoodDot(kind: 'happy' | 'warn' | 'urgent' | 'relax'): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(11, 11);
+  const bg = kind === 'happy' ? '#52b788' : kind === 'warn' ? '#f2a83c' : kind === 'urgent' ? '#e05252' : '#f2c94c';
+  px(ctx, 1, 1, 9, 9, '#2b1e14');
+  px(ctx, 2, 2, 7, 7, bg);
+  px(ctx, 2, 2, 7, 1, shadeHex(bg, 1.25));
+  if (kind === 'relax') {
+    // Tiny serene sun/smile pixel icon
+    px(ctx, 3, 4, 1, 1, '#2b1e14');
+    px(ctx, 7, 4, 1, 1, '#2b1e14');
+    px(ctx, 4, 7, 3, 1, '#2b1e14');
+    px(ctx, 3, 6, 1, 1, '#2b1e14');
+    px(ctx, 7, 6, 1, 1, '#2b1e14');
+  } else if (kind === 'happy') {
+    px(ctx, 3, 4, 1, 1, '#1d2b24');
+    px(ctx, 7, 4, 1, 1, '#1d2b24');
+    px(ctx, 4, 6, 3, 1, '#1d2b24');
+  } else if (kind === 'warn') {
+    px(ctx, 3, 4, 1, 1, '#2b1e14');
+    px(ctx, 7, 4, 1, 1, '#2b1e14');
+    px(ctx, 4, 7, 3, 1, '#2b1e14');
+  } else {
+    // Crisp exclamation mark for urgent wait
+    px(ctx, 5, 3, 1, 3, '#ffffff');
+    px(ctx, 5, 7, 1, 1, '#ffffff');
+  }
+  return c;
+}
 
 export function createSpriteAtlas(): SpriteAtlas {
   const beachBase = buildBeachBase();
@@ -700,54 +1119,102 @@ export function createSpriteAtlas(): SpriteAtlas {
   px(tctx, 4, 6, 8, 8, '#d95c48');
   px(tctx, 6, 3, 4, 3, '#e9c46a');
   px(tctx, 2, 10, 4, 4, '#f8f4e8');
+  applyPixelOutline(trashIcon);
 
   const [buoy, buctx] = makeCanvas(16, 16);
   px(buctx, 2, 6, 12, 6, '#d95c48');
   px(buctx, 5, 4, 6, 10, '#d95c48');
   px(buctx, 5, 7, 6, 4, '#f8f4e8');
+  applyPixelOutline(buoy);
 
-  const drawCustomer: SpriteAtlas['drawCustomer'] = (ctx, x, y, variant, animTime, isMoving, swimming, lyingDown) => {
-    const v = CUSTOMER_VARIANTS[variant % CUSTOMER_VARIANTS.length];
+  // Pre-baked crisp mini status bubbles
+  const productBubbles: Record<ProductType, HTMLCanvasElement> = {
+    water: buildProductBubble('water'),
+    lemonade: buildProductBubble('lemonade'),
+    icecream: buildProductBubble('icecream'),
+    toast: buildProductBubble('toast'),
+  };
+  const moodHappy = buildMoodDot('happy');
+  const moodWarn = buildMoodDot('warn');
+  const moodUrgent = buildMoodDot('urgent');
+  const relaxDot = buildMoodDot('relax');
+
+  // Pre-bake storekeeper 2-frame idle animation
+  bakeStorekeeperFrame(0);
+  bakeStorekeeperFrame(1);
+
+  const drawCustomer: SpriteAtlas['drawCustomer'] = (
+    ctx,
+    x,
+    y,
+    variant,
+    dir,
+    animTime,
+    isMoving,
+    swimming,
+    lyingDown
+  ) => {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
     if (lyingDown) {
-      px(ctx, x - 12, y - 6, 10, 8, v.bot);
-      px(ctx, x - 4, y - 7, 10, 9, v.top);
-      px(ctx, x + 6, y - 6, 7, 7, v.skin);
+      const f = Math.floor(animTime * 1.4 + variant) % 2;
+      const spr = bakeLyingFrame(variant, f);
+      ctx.drawImage(spr, ix - 12, iy - 9);
       return;
     }
     if (swimming) {
-      const bob = Math.sin(animTime * 4 + variant) * 2;
-      px(ctx, x - 10, y - 1 + bob, 22, 3, 'rgba(255,255,255,0.55)');
-      px(ctx, x - 8, y - 5 + bob, 16, 6, v.top);
-      px(ctx, x - 5, y - 12 + bob, 10, 8, v.skin);
-      px(ctx, x - 5, y - 14 + bob, 10, 4, v.hair);
+      const f = Math.floor(animTime * 2.8 + variant) % 2;
+      const spr = bakeSwimmingFrame(variant, f);
+      ctx.drawImage(spr, ix - 10, iy - 12);
       return;
     }
-    const stride = isMoving ? Math.sin(animTime * 9 + variant) * 2 : 0;
-    const bob = isMoving ? Math.abs(Math.sin(animTime * 9 + variant)) * -1.5 : 0;
-    const pxX = Math.floor(x - 10);
-    const pxY = Math.floor(y - 22 + bob);
-    px(ctx, x - 8, y - 2, 16, 5, 'rgba(0,0,0,0.2)');
-    px(ctx, pxX + 5, pxY + 18 + stride, 4, 5, v.skin);
-    px(ctx, pxX + 11, pxY + 18 - stride, 4, 5, v.skin);
-    px(ctx, pxX + 4, pxY + 14, 12, 5, v.bot);
-    px(ctx, pxX + 4, pxY + 8, 12, 7, v.top);
-    px(ctx, pxX + 5, pxY + 1, 10, 8, v.skin);
-    px(ctx, pxX + 5, pxY, 10, 3, v.hair);
-    if (v.hat) px(ctx, pxX + 2, pxY - 2, 16, 3, v.hat);
+    const frame = isMoving ? 2 + (Math.floor(animTime * 8 + variant) % 4) : Math.floor(animTime * 1.8 + variant) % 2;
+    const spr = bakeCustomerFrame(variant, dir, frame);
+    // Soft oval ground shadow
+    ctx.fillStyle = 'rgba(32, 36, 28, 0.22)';
+    ctx.fillRect(ix - 7, iy - 2, 14, 4);
+    ctx.fillRect(ix - 5, iy - 3, 10, 6);
+    ctx.drawImage(spr, ix - 10, iy - 24);
   };
 
   const drawStorekeeper: SpriteAtlas['drawStorekeeper'] = (ctx, x, y, animTime) => {
-    const bob = Math.sin(animTime * 3) * -1;
-    const pxX = Math.floor(x - 12);
-    const pxY = Math.floor(y - 24 + bob);
-    px(ctx, x - 9, y - 2, 18, 6, 'rgba(0,0,0,0.25)');
-    px(ctx, pxX + 5, pxY + 14, 14, 10, '#264653');
-    px(ctx, pxX + 4, pxY + 9, 16, 8, '#3a6f8f');
-    px(ctx, pxX + 7, pxY + 11, 10, 9, '#f4efe6');
-    px(ctx, pxX + 6, pxY + 1, 12, 9, '#e6b28a');
-    px(ctx, pxX + 5, pxY - 2, 14, 4, '#2c5d82');
-    px(ctx, pxX + 8, pxY + 5, 2, 2, '#1d1e22');
-    px(ctx, pxX + 14, pxY + 5, 2, 2, '#1d1e22');
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const f = Math.floor(animTime * 1.8) % 2;
+    ctx.fillStyle = 'rgba(32, 36, 28, 0.24)';
+    ctx.fillRect(ix - 7, iy - 2, 14, 4);
+    ctx.fillRect(ix - 5, iy - 3, 10, 6);
+    ctx.drawImage(bakeStorekeeperFrame(f), ix - 10, iy - 24);
+  };
+
+  const drawQueueBadge: SpriteAtlas['drawQueueBadge'] = (ctx, x, y, product, patienceRatio, isFront) => {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const r = Math.max(0, Math.min(1, patienceRatio));
+
+    if (isFront && product) {
+      ctx.drawImage(productBubbles[product], ix - 8, iy - 19);
+      // Clean 2px patience bar tucked directly beneath bubble
+      const bw = 14;
+      px(ctx, ix - 7, iy - 2, bw, 3, '#2b1e14');
+      const col = r > 0.55 ? '#52b788' : r > 0.28 ? '#f2a83c' : '#e05252';
+      px(ctx, ix - 6, iy - 1, Math.max(1, Math.round((bw - 2) * r)), 1, col);
+      return;
+    }
+
+    const icon = r > 0.58 ? moodHappy : r > 0.3 ? moodWarn : moodUrgent;
+    ctx.drawImage(icon, ix - 5, iy - 12);
+  };
+
+  const drawRelaxBadge: SpriteAtlas['drawRelaxBadge'] = (ctx, x, y, product, wantsDrink, mood, elapsed) => {
+    const ix = Math.floor(x);
+    const bob = Math.round(Math.sin(elapsed * 2.2 + ix * 0.1) * 1);
+    const iy = Math.floor(y) + bob;
+    if (wantsDrink && product) {
+      ctx.drawImage(productBubbles[product], ix - 8, iy - 16);
+    } else if (mood >= 65) {
+      ctx.drawImage(relaxDot, ix - 5, iy - 11);
+    }
   };
 
   return {
@@ -765,5 +1232,7 @@ export function createSpriteAtlas(): SpriteAtlas {
     buoy,
     drawCustomer,
     drawStorekeeper,
+    drawQueueBadge,
+    drawRelaxBadge,
   };
 }

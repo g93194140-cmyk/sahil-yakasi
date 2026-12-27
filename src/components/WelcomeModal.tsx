@@ -1,12 +1,20 @@
 import React from 'react';
-import { Award, Sparkles, Sun, Waves } from 'lucide-react';
+import { Anchor } from 'lucide-react';
 
 interface WelcomeModalProps {
   name: string;
   onEnterBeach: () => void;
 }
 
-function normalizeTurkishName(raw: string): string {
+export type WelcomeRole = 'creator' | 'jury' | 'guest';
+
+export interface WelcomeInfo {
+  role: WelcomeRole;
+  title: string;
+  roleLine: string;
+}
+
+function normalizeTurkishKey(raw: string): string {
   return raw
     .trim()
     .toLocaleLowerCase('tr-TR')
@@ -20,142 +28,115 @@ function normalizeTurkishName(raw: string): string {
     .replace(/\s+/g, ' ');
 }
 
-function resolveWelcomeGreeting(rawName: string): {
-  title: string;
-  badge: string;
-  subtitle: string;
-  isCreator: boolean;
-  accentColor: string;
-} {
-  const cleanName = rawName.trim() || 'Misafir';
-  const norm = normalizeTurkishName(cleanName);
+export function capitalizeTurkishName(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return 'Misafir';
+  return cleaned
+    .split(/(\s+|,)/)
+    .map((part) => {
+      if (!part || /^\s+$/.test(part) || part === ',') return part;
+      const lower = part.toLocaleLowerCase('tr-TR');
+      return lower.charAt(0).toLocaleUpperCase('tr-TR') + lower.slice(1);
+    })
+    .join('');
+}
 
-  if (norm === 'muhammed' || norm === 'muhammed ali') {
+const CREATOR_ROLES: ReadonlyArray<{ keys: string[]; roleLine: string }> = [
+  { keys: ['muhammed', 'muhammed ali'], roleLine: 'Simülasyon & Kod Yapımcısı' },
+  { keys: ['mahmut'], roleLine: 'Oyun Tasarımı Yapımcısı' },
+  { keys: ['ates'], roleLine: 'Sanat & Arayüz Yapımcısı' },
+  { keys: ['furkan'], roleLine: 'Oynanış, Ses & Denge Yapımcısı' },
+];
+
+const JURY_TARGETS: ReadonlyArray<{ key: string; display: string }> = [
+  { key: 'sedat', display: 'Sedat' },
+  { key: 'emin', display: 'Emin' },
+  { key: 'oguz', display: 'Oğuz' },
+];
+
+export function resolveWelcomeInfo(rawName: string): WelcomeInfo {
+  const displayName = capitalizeTurkishName(rawName);
+  const norm = normalizeTurkishKey(rawName);
+
+  const creator = CREATOR_ROLES.find((c) => c.keys.includes(norm));
+  if (creator) {
     return {
-      title: 'Hoş geldin Muhammed Ali! Simülasyon & Kod Yapımcısı',
-      badge: 'EKİP ÜYESİ · YAPIMCI',
-      subtitle: 'Tüm ekonomi, müşteri döngüsü ve sahil motoru komutlarını bekliyor.',
-      isCreator: true,
-      accentColor: '#3ea4db',
+      role: 'creator',
+      title: `Hoş geldin ${displayName}!`,
+      roleLine: creator.roleLine,
     };
   }
-  if (norm === 'mahmut') {
+
+  const tokens = norm.split(/[^a-z]+/).filter(Boolean);
+  const matchedJury = JURY_TARGETS.filter((t) => tokens.includes(t.key)).map((t) => t.display);
+  if (matchedJury.length === 1) {
     return {
-      title: 'Hoş geldin Mahmut! Oyun Tasarımı Yapımcısı',
-      badge: 'EKİP ÜYESİ · YAPIMCI',
-      subtitle: 'Plaj düzeni, görev akışı ve sezon deneyimi senin için hazır.',
-      isCreator: true,
-      accentColor: '#52b788',
+      role: 'jury',
+      title: `Hoş geldin ${matchedJury[0]}!`,
+      roleLine: 'Jüri',
     };
   }
-  if (norm === 'ates') {
+  if (matchedJury.length > 1) {
     return {
-      title: 'Hoş geldin Ateş! Sanat & Arayüz Yapımcısı',
-      badge: 'EKİP ÜYESİ · YAPIMCI',
-      subtitle: 'Gün batımı renkleri, piksel dokular ve sahil arayüzü parlıyor.',
-      isCreator: true,
-      accentColor: '#eb6e5b',
+      role: 'jury',
+      title: `Hoş geldiniz ${matchedJury.join(', ')}!`,
+      roleLine: 'Jüri',
     };
   }
-  if (norm === 'furkan') {
-    return {
-      title: 'Hoş geldin Furkan! Oynanış, Ses & Denge Yapımcısı',
-      badge: 'EKİP ÜYESİ · YAPIMCI',
-      subtitle: 'Dalga sesleri, tempo ve fiyat dengesi en keyifli hâlinde.',
-      isCreator: true,
-      accentColor: '#f2c94c',
-    };
-  }
+
   return {
-    title: `Hoş geldin ${cleanName}! Onur Konuğu & Jüri Üyesi — Sahil Yakası senin için hazır.`,
-    badge: 'ONUR KONUĞU & JÜRİ',
-    subtitle: 'Ege kıyısında şezlonglar, tezgâhlar ve depo odaları seni bekliyor.',
-    isCreator: false,
-    accentColor: '#f4d35e',
+    role: 'guest',
+    title: `Hoş geldin ${displayName}!`,
+    roleLine: 'Onur Konuğu',
   };
 }
 
 export const WelcomeModal: React.FC<WelcomeModalProps> = ({ name, onEnterBeach }) => {
-  const greeting = resolveWelcomeGreeting(name);
+  const info = resolveWelcomeInfo(name);
 
   return (
     <div
-      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#0d1924]/72 p-4 backdrop-blur-xs"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#09131d]/72 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
     >
-      <div className="animate-welcome-pop relative w-full max-w-lg overflow-hidden rounded-2xl border-4 border-[#e5b864] bg-gradient-to-b from-[#3d2817] via-[#2f1f12] to-[#23170e] p-1 shadow-[0_14px_0_rgba(12,8,4,0.65),0_0_48px_rgba(244,208,111,0.28)]">
-        {/* Inner golden trim */}
-        <div className="relative overflow-hidden rounded-xl border-2 border-[#f8df9c]/55 bg-[#291b10] px-6 py-6 text-center text-[#fdf3de]">
-          {/* Twinkling pixel sparkles */}
-          <span
-            className="animate-sparkle pointer-events-none absolute left-5 top-5 text-[#ffe699]"
-            style={{ animationDelay: '0s' }}
-            aria-hidden="true"
-          >
-            <Sparkles className="h-4 w-4" />
-          </span>
-          <span
-            className="animate-sparkle pointer-events-none absolute right-6 top-6 text-[#7fd4ff]"
-            style={{ animationDelay: '0.5s' }}
-            aria-hidden="true"
-          >
-            <Sparkles className="h-4 w-4" />
-          </span>
-          <span
-            className="animate-sparkle pointer-events-none absolute bottom-12 left-7 text-[#f4c95d]"
-            style={{ animationDelay: '0.9s' }}
-            aria-hidden="true"
-          >
-            <Sun className="h-3.5 w-3.5" />
-          </span>
-          <span
-            className="animate-sparkle pointer-events-none absolute bottom-12 right-7 text-[#7ae5b0]"
-            style={{ animationDelay: '0.3s' }}
-            aria-hidden="true"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-          </span>
+      {/* Outer carved wood + beveled gold frame */}
+      <div className="animate-welcome-pop relative w-full max-w-[400px] rounded-2xl border-[3px] border-[#d6a452] bg-gradient-to-b from-[#4f331b] via-[#352213] to-[#23150b] p-2 shadow-[0_14px_0_rgba(12,7,3,0.68),0_26px_54px_rgba(0,0,0,0.58),inset_0_2px_0_rgba(255,232,168,0.35)]">
+        {/* Inner double-layered gold frame with subtle wood grain texture */}
+        <div className="relative overflow-hidden rounded-xl border-2 border-[#f2cf7e]/60 bg-[#27180d] bg-[repeating-linear-gradient(180deg,rgba(255,214,148,0.03)_0px,rgba(255,214,148,0.03)_3px,rgba(0,0,0,0.08)_3px,rgba(0,0,0,0.08)_6px)] px-7 py-7 text-center text-[#fdf3de] shadow-[inset_0_3px_14px_rgba(0,0,0,0.58),inset_0_0_0_1px_rgba(92,56,26,0.9)]">
+          {/* Corner brass pixel rivets */}
+          <span className="pointer-events-none absolute left-2.5 top-2.5 h-2 w-2 rounded-[1px] border border-[#6e4614] bg-gradient-to-br from-[#ffe89e] to-[#b87e29]" />
+          <span className="pointer-events-none absolute right-2.5 top-2.5 h-2 w-2 rounded-[1px] border border-[#6e4614] bg-gradient-to-br from-[#ffe89e] to-[#b87e29]" />
+          <span className="pointer-events-none absolute bottom-2.5 left-2.5 h-2 w-2 rounded-[1px] border border-[#6e4614] bg-gradient-to-br from-[#ffe89e] to-[#b87e29]" />
+          <span className="pointer-events-none absolute bottom-2.5 right-2.5 h-2 w-2 rounded-[1px] border border-[#6e4614] bg-gradient-to-br from-[#ffe89e] to-[#b87e29]" />
 
-          {/* Corner pixel studs */}
-          <span className="absolute left-2 top-2 h-2 w-2 rounded-[1px] bg-[#f4d35e]" />
-          <span className="absolute right-2 top-2 h-2 w-2 rounded-[1px] bg-[#f4d35e]" />
-          <span className="absolute bottom-2 left-2 h-2 w-2 rounded-[1px] bg-[#f4d35e]" />
-          <span className="absolute bottom-2 right-2 h-2 w-2 rounded-[1px] bg-[#f4d35e]" />
-
-          {/* Badge */}
-          <div className="mx-auto mb-3 inline-flex items-center gap-1.5 rounded-lg border border-[#f4d35e]/55 bg-[#462f1c] px-3 py-1 font-mono-num text-[10px] font-bold tracking-[0.18em] text-[#ffe599]">
-            <Award className="h-3.5 w-3.5" style={{ color: greeting.accentColor }} />
-            {greeting.badge}
+          {/* Top ornamental gold hairline with tiny anchor motif (no badge box) */}
+          <div className="mx-auto flex items-center justify-center gap-3" aria-hidden="true">
+            <span className="h-[2px] w-14 rounded-full bg-gradient-to-r from-transparent to-[#e8be66]" />
+            <Anchor className="h-4 w-4 text-[#f0cb72] drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]" />
+            <span className="h-[2px] w-14 rounded-full bg-gradient-to-l from-transparent to-[#e8be66]" />
           </div>
 
-          {/* Icon Emblem */}
-          <div
-            className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border-2 border-[#f4d35e]/70 bg-[#182f40] shadow-inner"
-            style={{ boxShadow: `0 0 22px ${greeting.accentColor}44` }}
-          >
-            <Waves className="h-6 w-6 text-[#6cc4e8]" />
-          </div>
-
-          {/* Personalized Greeting Headline */}
+          {/* Enlarged single-line welcome title */}
           <h2
-            className="font-display text-xl font-black leading-snug text-[#fff3cf] sm:text-2xl"
-            style={{ textShadow: '0 2px 0 #160e08' }}
+            className={`mt-4 font-display font-extrabold leading-tight tracking-tight text-[#fff5d6] drop-shadow-[0_3px_0_rgba(14,8,4,0.85)] ${
+              info.title.length > 23 ? 'text-[22px] sm:text-2xl' : 'text-[26px] sm:text-[30px]'
+            }`}
           >
-            {greeting.title}
+            {info.title}
           </h2>
 
-          <p className="mx-auto mt-2.5 max-w-sm text-xs leading-relaxed text-[#e8d5b3] sm:text-sm">
-            {greeting.subtitle}
+          {/* Fine centered gold role line */}
+          <p className="mt-2 font-mono-num text-[12.5px] font-semibold tracking-[0.06em] text-[#f2ca68]">
+            {info.roleLine}
           </p>
 
-          {/* CTA Button */}
+          {/* Rich gold Plaja Gir button */}
           <button
             type="button"
             onClick={onEnterBeach}
-            className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border-2 border-[#fff1be]/80 bg-gradient-to-b from-[#f4c95d] to-[#df9f32] py-3 text-sm font-black tracking-wide text-[#24160a] shadow-[0_4px_0_#7d4e14] transition-all hover:brightness-105 active:translate-y-0.5 active:shadow-[0_2px_0_#7d4e14]"
+            className="mt-7 inline-flex h-11 w-full items-center justify-center rounded-xl border-2 border-[#fff2c2]/90 bg-gradient-to-b from-[#fae087] via-[#efc04f] to-[#d48f22] text-sm font-black tracking-wider text-[#261608] shadow-[0_5px_0_#72430e,0_10px_20px_rgba(0,0,0,0.45),inset_0_2px_0_rgba(255,252,235,0.8)] transition-all hover:brightness-105 active:translate-y-[2px] active:shadow-[0_2px_0_#72430e,inset_0_2px_0_rgba(255,252,235,0.65)]"
           >
-            <Sun className="h-4 w-4" />
             Plaja Gir
           </button>
         </div>

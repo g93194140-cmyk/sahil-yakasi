@@ -285,16 +285,114 @@ export class CoastalAudioEngine {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(185, t);
-    osc.frequency.linearRampToValueAtTime(132, t + 0.14);
-    gain.gain.setValueAtTime(0.09, t);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, t);
+    osc.frequency.exponentialRampToValueAtTime(145, t + 0.14);
+    filter.type = 'lowpass';
+    filter.frequency.value = 460;
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.12, t + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-    osc.connect(gain);
+    osc.connect(filter);
+    filter.connect(gain);
     gain.connect(this.sfxGain);
     osc.start(t);
     osc.stop(t + 0.17);
+  }
+
+  public playUiClick() {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, t);
+    osc.frequency.exponentialRampToValueAtTime(340, t + 0.045);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.085, t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(t);
+    osc.stop(t + 0.06);
+  }
+
+  public playMenuOpen() {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    [392.0, 523.25].forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      const st = t + i * 0.048;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(0.09, st + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.16);
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+      osc.start(st);
+      osc.stop(st + 0.18);
+    });
+  }
+
+  public playMenuClose() {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(440, t);
+    osc.frequency.exponentialRampToValueAtTime(294, t + 0.09);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.075, t + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(t);
+    osc.stop(t + 0.12);
+  }
+
+  public playMuteFeedback(isNowMuted: boolean) {
+    // Play a gentle subtle blip when unmuting (if muting, audio ramps down smoothly)
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || isNowMuted) return;
+    const t = this.ctx.currentTime + 0.03;
+    [440, 587.33].forEach((f, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      const st = t + i * 0.05;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(0.08, st + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.12);
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+      osc.start(st);
+      osc.stop(st + 0.13);
+    });
+  }
+
+  public playLevelUp() {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    [329.63, 440.0, 523.25, 659.25].forEach((f, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      const st = t + i * 0.065;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(0.12, st + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.32);
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+      osc.start(st);
+      osc.stop(st + 0.35);
+    });
   }
 
   public playDayEnd() {
@@ -306,7 +404,8 @@ export class CoastalAudioEngine {
       osc.type = 'triangle';
       const st = t + i * 0.1;
       osc.frequency.setValueAtTime(f, st);
-      gain.gain.setValueAtTime(0.15, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(0.13, st + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.001, st + 0.65);
       osc.connect(gain);
       gain.connect(this.sfxGain!);

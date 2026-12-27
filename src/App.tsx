@@ -110,6 +110,10 @@ function BeachApp() {
     engineRef.current?.setModalOpen(tezgahOpen || howToPlayOpen || mapExpanded || welcomeName !== null);
   }, [tezgahOpen, howToPlayOpen, mapExpanded, welcomeName]);
 
+  useEffect(() => {
+    engineRef.current?.setTitleDifficulty(difficulty);
+  }, [difficulty]);
+
   const handleUpdateSettings = useCallback((next: GameSettings) => {
     setSettings(next);
     engineRef.current?.updateSettings(next);
@@ -120,19 +124,38 @@ function BeachApp() {
     }
   }, []);
 
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = !settings.muted;
+    handleUpdateSettings({ ...settings, muted: nextMuted });
+    engineRef.current?.playMuteFeedback(nextMuted);
+  }, [settings, handleUpdateSettings]);
+
+  const handleSetMapExpanded = useCallback((expanded: boolean) => {
+    setMapExpanded((prev) => {
+      if (prev !== expanded) {
+        if (expanded) engineRef.current?.playMenuOpen();
+        else engineRef.current?.playMenuClose();
+      }
+      return expanded;
+    });
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (welcomeName !== null) return;
       if (e.code === 'Escape') {
         if (mapExpanded) {
+          engineRef.current?.playMenuClose();
           setMapExpanded(false);
           return;
         }
         if (howToPlayOpen) {
+          engineRef.current?.playMenuClose();
           setHowToPlayOpen(false);
           return;
         }
         if (tezgahOpen) {
+          engineRef.current?.playMenuClose();
           setTezgahOpen(false);
           return;
         }
@@ -140,7 +163,11 @@ function BeachApp() {
       if (!snap || snap.phase !== 'playing' || howToPlayOpen || mapExpanded) return;
       if (e.code === 'KeyB') {
         setTezgahTab('stalls');
-        setTezgahOpen((o) => !o);
+        setTezgahOpen((o) => {
+          if (!o) engineRef.current?.playMenuOpen();
+          else engineRef.current?.playMenuClose();
+          return !o;
+        });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -149,6 +176,7 @@ function BeachApp() {
 
   const handleStartNew = useCallback(
     (name: string) => {
+      engineRef.current?.playMenuOpen();
       setTezgahOpen(false);
       setHowToPlayOpen(false);
       engineRef.current?.startNewGame(name, difficulty);
@@ -159,13 +187,15 @@ function BeachApp() {
 
   const handleContinueWorld = useCallback(() => {
     if (!savedWorld) return;
+    engineRef.current?.playUiClick();
     setTezgahOpen(false);
     setHowToPlayOpen(false);
+    setWelcomeName(null);
     engineRef.current?.continueSavedWorld(savedWorld);
-    setWelcomeName(savedWorld.profile.name || 'Deniz');
   }, [savedWorld]);
 
   const handleRestartFromModal = useCallback(() => {
+    engineRef.current?.playMenuOpen();
     setTezgahOpen(false);
     setHowToPlayOpen(false);
     const activeName = snap?.profile.name || savedWorld?.profile.name || 'Deniz';
@@ -174,6 +204,7 @@ function BeachApp() {
   }, [snap, savedWorld, difficulty]);
 
   const handleCloseWelcome = useCallback(() => {
+    engineRef.current?.playUiClick();
     setWelcomeName(null);
   }, []);
 
@@ -194,8 +225,12 @@ function BeachApp() {
           onSelectDifficulty={setDifficulty}
           onStart={handleStartNew}
           onContinue={handleContinueWorld}
-          onToggleMute={() => handleUpdateSettings({ ...settings, muted: !settings.muted })}
-          onOpenHowToPlay={() => setHowToPlayOpen(true)}
+          onToggleMute={handleToggleMute}
+          onOpenHowToPlay={() => {
+            engineRef.current?.playMenuOpen();
+            setHowToPlayOpen(true);
+          }}
+          onUiClick={() => engineRef.current?.playUiClick()}
         />
       )}
 
@@ -205,21 +240,27 @@ function BeachApp() {
           snap={snap}
           muted={settings.muted}
           mapExpanded={mapExpanded}
-          onSetMapExpanded={setMapExpanded}
-          onToggleMute={() => handleUpdateSettings({ ...settings, muted: !settings.muted })}
+          onSetMapExpanded={handleSetMapExpanded}
+          onToggleMute={handleToggleMute}
           onOpenTezgah={(tab) => {
             setMapExpanded(false);
             setTezgahTab(tab);
             setTezgahOpen(true);
+            engineRef.current?.playMenuOpen();
           }}
           onDrinkWater={() => engineRef.current?.drinkWaterFromHud()}
-          onTravel={(area) => engineRef.current?.travelToArea(area)}
+          onTravel={(area) => {
+            engineRef.current?.playUiClick();
+            engineRef.current?.travelToArea(area);
+          }}
           onInteract={() => engineRef.current?.triggerInteract()}
           onWave={() => engineRef.current?.triggerCleaningWave()}
           onPause={() => {
             setMapExpanded(false);
             setTezgahOpen(false);
             setHowToPlayOpen(false);
+            if (snap.phase === 'playing') engineRef.current?.playMenuOpen();
+            else engineRef.current?.playMenuClose();
             engineRef.current?.togglePause();
           }}
         />
@@ -231,8 +272,14 @@ function BeachApp() {
           open={tezgahOpen}
           activeTab={tezgahTab}
           snap={snap}
-          onChangeTab={setTezgahTab}
-          onClose={() => setTezgahOpen(false)}
+          onChangeTab={(tab) => {
+            engineRef.current?.playUiClick();
+            setTezgahTab(tab);
+          }}
+          onClose={() => {
+            engineRef.current?.playMenuClose();
+            setTezgahOpen(false);
+          }}
           onBuyWholesale={(type, qty) => engineRef.current?.buyWholesaleStock(type, qty)}
           onRefillStall={(id) => engineRef.current?.refillStall(id)}
           onSetUnitPrice={(id, p) => engineRef.current?.setStallUnitPrice(id, p)}
@@ -246,11 +293,21 @@ function BeachApp() {
       {/* Pause Modal */}
       {snap && snap.phase === 'paused' && !howToPlayOpen && welcomeName === null && (
         <PauseModal
-          onResume={() => engineRef.current?.resumeGame()}
-          onSave={() => engineRef.current?.saveCurrentWorld()}
-          onOpenHowToPlay={() => setHowToPlayOpen(true)}
+          onResume={() => {
+            engineRef.current?.playMenuClose();
+            engineRef.current?.resumeGame();
+          }}
+          onSave={() => {
+            engineRef.current?.playUiClick();
+            engineRef.current?.saveCurrentWorld();
+          }}
+          onOpenHowToPlay={() => {
+            engineRef.current?.playMenuOpen();
+            setHowToPlayOpen(true);
+          }}
           onRestart={handleRestartFromModal}
           onMenu={() => {
+            engineRef.current?.playMenuClose();
             setTezgahOpen(false);
             setHowToPlayOpen(false);
             setWelcomeName(null);
@@ -266,6 +323,7 @@ function BeachApp() {
           onNextDay={() => engineRef.current?.startNextDay()}
           onRestart={handleRestartFromModal}
           onMenu={() => {
+            engineRef.current?.playMenuClose();
             setTezgahOpen(false);
             setHowToPlayOpen(false);
             setWelcomeName(null);
@@ -275,9 +333,15 @@ function BeachApp() {
       )}
 
       {/* Warm Wood & Sand Short Guide Modal */}
-      <HowToPlayModal open={howToPlayOpen} onClose={() => setHowToPlayOpen(false)} />
+      <HowToPlayModal
+        open={howToPlayOpen}
+        onClose={() => {
+          engineRef.current?.playMenuClose();
+          setHowToPlayOpen(false);
+        }}
+      />
 
-      {/* Sparkling Personalized Welcome Modal */}
+      {/* Single Clean Welcome Card */}
       {welcomeName !== null && (
         <WelcomeModal name={welcomeName} onEnterBeach={handleCloseWelcome} />
       )}
